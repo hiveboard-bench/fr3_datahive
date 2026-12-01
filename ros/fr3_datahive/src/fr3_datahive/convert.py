@@ -15,6 +15,10 @@ PROVENANCE = {
     "ee_state": "measured",
 }
 
+# Provenance of ee_wrench when the profile declares force_torque_sensor. FrankaState's
+# O_F_ext_hat_K is libfranka's model-based estimate from joint torques, not a wrist sensor.
+WRENCH_PROVENANCE = "estimated"
+
 
 def pose_from_column_major(matrix) -> np.ndarray:
     """Convert a column-major 4x4 transform into [x, y, z, qx, qy, qz, qw]."""
@@ -78,3 +82,8 @@ TELEOP_ACTION_EXTRACTORS: Dict[str, Callable[[Any, float, Any], np.ndarray]] = {
     "cartesian_position": lambda s, g, c: c.pose,
     "gripper_position": lambda s, g, c: np.array([c.gripper_width], dtype=np.float64),
 }
+
+
+def wrench_from_state(s: Any) -> np.ndarray:
+    """O_F_ext_hat_K as [fx, fy, fz, tx, ty, tz]: external wrench at the stiffness frame, base axes."""
+    return np.asarray(s.O_F_ext_hat_K, dtype=np.float64).reshape(6)

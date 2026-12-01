@@ -104,6 +104,7 @@ Then annotate, `datahive validate` and `datahive upload` as usual (from the GUI,
 | `observations/robot_states/joint_velocity` (7) | `FrankaState.dq` (marked `estimated`, the controller filters it) |
 | `observations/robot_states/joint_torque_or_current` (7) | `FrankaState.tau_J` |
 | `observations/robot_states/ee_pose` (7) | `O_T_EE` as `x y z qx qy qz qw` (marked `estimated`, computed from the joints) |
+| `observations/robot_states/ee_wrench` (6) | `O_F_ext_hat_K` as `fx fy fz tx ty tz` (N, N·m; marked `estimated`, libfranka computes it from joint torques). Recorded while the profile has a `force_torque_sensor` block |
 | `observations/robot_states/ee_state` (1) | total finger opening (m) from `/franka_gripper/joint_states` |
 | `actions/cartesian_position` (7) | commanded Cartesian pose, from teleop when enabled or `O_T_EE_d` otherwise |
 | `actions/gripper_position` (1) | commanded gripper width (m) |
@@ -120,6 +121,23 @@ independent signal. If your teleop publishes the commanded pose and gripper widt
 `/fr3_cartesian_impedance_controller/equilibrium_pose`, and `--teleop-gripper-topic`, default
 `/teleop/gripper_width_command`). The recorder then stores exactly that.
 
+### Force–torque and task variants (DataHive 0.1.9+)
+
+The FR3 has no wrist sensor; `ee_wrench` is libfranka's estimate of the external wrench at the
+stiffness frame, in base-frame axes. The `force_torque_sensor` block in the profile describes it
+(`type: joint_torque_estimate`). Fill `gravity_compensated` and `calibration` from your Desk
+end-effector/load settings, or delete the block to record without `ee_wrench`. See DataHive's
+`docs/force-torque.md` before using it for a characterization study.
+
+For trials that differ from the standard task, and for per-episode experiment metadata:
+
+```bash
+make manual ARGS="extra_args:='--task-variant other --task-variant-notes \"90 deg valve turn at 10 deg/s; timeout 30 s\" --measurement-context /data/samples/context.json'"
+```
+
+`--measurement-context` is a JSON object (specimen ID, ring, tare, motion intervals...) stored
+in every episode's header. The same flags work in `auto` mode.
+
 ## Safety checks
 
 An episode is **discarded**, not saved, when:
@@ -127,7 +145,8 @@ An episode is **discarded**, not saved, when:
 - a camera, the gripper or `franka_control` stops publishing for more than 0.5 s (otherwise the
   last frame/pose would be repeated and still pass validation),
 - with `teleop_actions`, the command stream goes stale, or never changes,
-- it lasts under 1 s.
+- it lasts under 1 s,
+- the wrench estimate is not finite (with `force_torque_sensor`).
 
 ## Layout
 
@@ -146,8 +165,8 @@ fr3_datahive/
 ```
 
 The recorder runs under a Python 3.10 venv (`/opt/datahive-venv`) because `datahive-tools` needs
-3.10 and Noetic ships 3.8. It requires `datahive-tools` 0.1.7 or newer for the current HDF5
-layout. It borrows the pure-Python ROS packages (`rospy`, message types) and
+3.10 and Noetic ships 3.8. It requires `datahive-tools` 0.1.9 or newer for the current HDF5
+layout and `ee_wrench`. It borrows the pure-Python ROS packages (`rospy`, message types) and
 decodes images itself, so `cv_bridge` is not used.
 
 ## Customising
@@ -164,7 +183,7 @@ decodes images itself, so `cv_bridge` is not used.
 ## Development
 
 ```bash
-pip install "datahive-tools[video]>=0.1.7" pytest
+pip install "datahive-tools[video]>=0.1.9" pytest
 pytest tests
 ```
 

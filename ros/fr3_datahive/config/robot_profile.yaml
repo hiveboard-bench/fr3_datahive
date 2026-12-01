@@ -57,9 +57,27 @@ board_fabrication:
   post_processing: null
   calibration_notes: null
 
+# ee_wrench from FrankaState.O_F_ext_hat_K: libfranka's estimate of the external wrench at the
+# stiffness-frame origin (K), in base-frame axes, computed from joint torques. Delete this block
+# to record without ee_wrench. See DataHive docs/force-torque.md.
+# EDIT: set gravity_compensated / calibration from your Desk end-effector and load settings
+# (the estimate is only as good as the configured mass and centre of mass), and record EE_T_K
+# if you changed the stiffness frame.
+force_torque_sensor:
+  type: joint_torque_estimate
+  model: Franka Research 3 external wrench estimate (libfranka O_F_ext_hat_K)
+  frame: base
+  reference_point: stiffness
+  sign_convention: environment_on_robot
+  source: franka_msgs/FrankaState.O_F_ext_hat_K on /franka_state_controller/franka_states (franka_ros)
+  frame_description: Axes of the robot base frame (O); moments about the stiffness frame K origin, EE_T_K from Desk (default K = EE)
+  filtering: libfranka internal estimator filtering, unknown; none added by fr3_datahive
+  calibration: null
+
 units_and_frames:
   joint_position: rad
   joint_velocity: rad/s
   joint_torque_or_current: N*m
   ee_pose: position_m_quaternion_xyzw_in_base_frame
+  ee_wrench: force_N_torque_Nm_fx_fy_fz_tx_ty_tz_see_force_torque_sensor
   timestamp: monotonic_seconds

@@ -17,6 +17,8 @@ from fr3_datahive.convert import (
     PROVENANCE,
     STATE_EXTRACTORS,
     TELEOP_ACTION_EXTRACTORS,
+    WRENCH_PROVENANCE,
+    wrench_from_state,
 )
 
 MIN_EPISODE_S = 1.0
@@ -101,6 +103,12 @@ def check_profile_supported(profile, teleop_actions: bool) -> None:
         )
     if not profile.cameras:
         problems.append("the profile lists no cameras")
+    fts_type = (getattr(profile, "force_torque_sensor", None) or {}).get("type")
+    if fts_type not in (None, "joint_torque_estimate"):
+        problems.append(
+            f"force_torque_sensor.type is {fts_type!r}; this recorder writes FrankaState's O_F_ext_hat_K, "
+            "which is a joint_torque_estimate (remove the block to record without ee_wrench)"
+        )
     if problems:
         raise SystemExit("\n".join(problems))
 
@@ -240,6 +248,21 @@ class EpisodeRecorder:
         self.action_extractors = dict(ACTION_EXTRACTORS)
         if teleop_actions:
             self.action_extractors.update(TELEOP_ACTION_EXTRACTORS)
+        # ee_wrench is recorded only when the profile describes it (force_torque_sensor block).
+        self.record_wrench = bool(getattr(profile, "force_torque_sensor", None))
+        self.provenance = dict(PROVENANCE)
+        if self.record_wrench:
+            self.provenance["ee_wrench"] = WRENCH_PROVENANCE
+
+    def _state(self, snap: Snapshot) -> Dict[str, np.ndarray]:
+        """Every robot-state field for one row, including ee_wrench when enabled."""
+        state = {k: STATE_EXTRACTORS[k](snap.state, snap.gripper) for k in STATE_EXTRACTORS}
+        if self.record_wrench:
+            wrench = wrench_from_state(snap.state)
+            if not np.isfinite(wrench).all():
+                raise StaleSource(f"FrankaState O_F_ext_hat_K is not finite: {wrench.tolist()}")
+            state["ee_wrench"] = wrench
+        return state
 
     def _check_fresh(self, snap: Snapshot) -> None:
         """Raise if any source has gone quiet for longer than its limit."""
@@ -292,8 +315,8 @@ class EpisodeRecorder:
                 action = self._action(snap)
                 writer.append_proprioception(
                     timestamp=t,
-                    provenance=PROVENANCE,
-                    **{k: STATE_EXTRACTORS[k](snap.state, snap.gripper) for k in STATE_EXTRACTORS},
+                    provenance=self.provenance,
+                    **self._state(snap),
                 )
                 writer.append_command(timestamp=t, target=action, control_mode=control_mode)
                 steps += 1

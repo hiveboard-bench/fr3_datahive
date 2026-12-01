@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import select
 import signal
 import sys
@@ -81,6 +82,28 @@ def add_common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--command-timeout", type=float, default=0.5)
     parser.add_argument("--camera-fps", type=float, default=30.0)
     parser.add_argument("--wait-timeout", type=float, default=30.0)
+    parser.add_argument("--task-variant", choices=["standard", "other"], default=None,
+                        help="'other' for trials that differ from the standard task (needs --task-variant-notes)")
+    parser.add_argument("--task-variant-notes", default=None,
+                        help="how the trial differs from the standard task: goal, success criterion, timeout")
+    parser.add_argument("--measurement-context", type=Path, default=None, metavar="JSON",
+                        help="JSON file stored as the episode's measurement_context (specimen, ring, tare, ...)")
+
+
+def episode_metadata(args) -> dict:
+    """task_variant / notes / measurement_context keyword arguments for every new episode."""
+    if args.task_variant == "other" and not (args.task_variant_notes or "").strip():
+        raise SystemExit("--task-variant other requires --task-variant-notes")
+    context = None
+    if args.measurement_context is not None:
+        try:
+            context = json.loads(args.measurement_context.read_text())
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"--measurement-context {args.measurement_context}: {exc}")
+        if not isinstance(context, dict):
+            raise SystemExit("--measurement-context must hold a JSON object")
+    return {"task_variant": args.task_variant, "task_variant_notes": args.task_variant_notes,
+            "measurement_context": context}
 
 
 def build(args) -> EpisodeRecorder:
@@ -103,12 +126,14 @@ def build(args) -> EpisodeRecorder:
     )
     print("waiting for robot state, gripper and cameras ...")
     source.wait_ready(args.wait_timeout)
-    print(f"ready: {profile.control_freq:g} Hz, cameras {names}")
+    wrench = "with ee_wrench (O_F_ext_hat_K)" if recorder.record_wrench else "without ee_wrench"
+    print(f"ready: {profile.control_freq:g} Hz, cameras {names}, {wrench}")
     return recorder
 
 
 def run_auto(args) -> int:
     """Serve trials sent from the browser's Runner until interrupted."""
+    meta = episode_metadata(args)
     recorder = build(args)
     client = CollectClient(Path(args.samples_dir), base_url=args.base_url)
     print(f"automatic mode: press 'Send to robot' in the Runner ({args.base_url}); Ctrl-C to quit")
@@ -122,7 +147,7 @@ def run_auto(args) -> int:
                 print(f"cannot reach {args.base_url}: {exc}; is `datahive interface` running?")
                 time.sleep(2.0)
                 continue
-            writer = client.new_writer(task, profile=recorder.profile)
+            writer = client.new_writer(task, profile=recorder.profile, **meta)
             STOP.clear()
             drain_stdin()
             print(f"\ntrial {task['trial_id']} [{task['name']}] -> {writer.episode_id}"
@@ -149,6 +174,7 @@ def run_auto(args) -> int:
 
 def run_manual(args) -> int:
     """Record standalone episodes to upload through the Runner's Manual mode."""
+    meta = episode_metadata(args)
     recorder = build(args)
     out = Path(args.out_dir)
     print(f"manual mode: files go to {out}; upload each .h5 and its videos in the Runner (Manual)")
@@ -158,7 +184,7 @@ def run_manual(args) -> int:
             input(f"\n[{n}] Enter to start recording, Ctrl-C to quit: ")
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
             writer = EpisodeWriter(out, "manual", f"t{n}_{stamp}", trial_id=str(n), lab_id="manual",
-                                   profile=recorder.profile, collection_mode="manual")
+                                   profile=recorder.profile, collection_mode="manual", **meta)
             STOP.clear()
             print(f"  recording (Enter to stop, max {args.max_seconds:.0f}s) ...")
             try:
